@@ -47,8 +47,15 @@ import numpy as np
 try:
     import face_recognition
 except ImportError:
-    print("خطا: کتابخانه face_recognition نصب نیست. اجرا کن:  pip install -r requirements.txt")
-    sys.exit(1)
+    # ایمپورت ماژول (مثلاً تست‌های دیتابیس) نباید به dlib وابسته باشد؛
+    # خطای نصب‌نشدن فقط وقتی داده می‌شود که موتور تشخیص واقعاً لازمش داشته باشد.
+    face_recognition = None
+
+
+def _require_face_recognition():
+    if face_recognition is None:
+        print("خطا: کتابخانه face_recognition نصب نیست. اجرا کن:  pip install -r requirements.txt")
+        sys.exit(1)
 
 try:
     from scipy.optimize import linear_sum_assignment
@@ -325,6 +332,7 @@ def _encode_box(frame_bgr, box_full, proc_width):
     if x2 - x1 < 10 or y2 - y1 < 10:
         return None
     rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+    _require_face_recognition()
     encs = face_recognition.face_encodings(rgb, [(int(y1), int(x2), int(y2), int(x1))])
     return encs[0] if encs else None
 
@@ -335,6 +343,7 @@ class HOGDetector:
     def detect(self, frame_bgr, proc_width, min_face_w):
         small, scale = _prepare_small(frame_bgr, proc_width)
         rgb = cv2.cvtColor(small, cv2.COLOR_BGR2RGB)
+        _require_face_recognition()
         locations = face_recognition.face_locations(rgb, model="hog")
         if not locations:
             return []
@@ -516,6 +525,7 @@ class RecognitionEngine:
     def __init__(self, db: FaceDatabase, tolerance=0.55, proc_width=640, process_every=2,
                  min_face_w=55, detector_name="mediapipe",
                  confirm_hits=5, grace_frames=20, dormant_frames=240, candidate_lost_frames=90):
+        _require_face_recognition()
         self.db = db
         self.tolerance = float(tolerance)
         self.proc_width = int(proc_width)
