@@ -1,0 +1,17 @@
+# Personal face database (biometric embeddings) — never commit
+data/
+
+# Generated output and database backups
+output/
+
+# MediaPipe model files — download from the official links in README.md
+models/*.task
+
+# Personal test-fixture photo — provide your own sample frame for the tracker test
+tests/fixtures/*.jpg
+
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.log
