@@ -870,12 +870,23 @@ class RecognitionEngine:
     def close(self):
         if self._dirty:
             self.db.save(); self._dirty = False
-        self.detector.close()
-        if self.hand_detector is not None:
+        def _close_native():
             try:
-                self.hand_detector.close()
+                self.detector.close()
             except Exception:
                 pass
+            if self.hand_detector is not None:
+                try:
+                    self.hand_detector.close()
+                except Exception:
+                    pass
+        # بستن گراف‌های MediaPipe معمولاً سریع است، اما watchdog می‌گذاریم تا
+        # یک هنگ نِیتیو احتمالی، توقف برنامه را برای همیشه قفل نکند.
+        th = threading.Thread(target=_close_native, daemon=True)
+        th.start()
+        th.join(timeout=3.0)
+        if th.is_alive():
+            print("[هشدار] بستن مدل‌ها طول کشید؛ بدون انتظار ادامه می‌دهیم.")
 
 
 # ----------------------------------------------------------------------------

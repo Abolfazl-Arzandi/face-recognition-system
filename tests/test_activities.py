@@ -134,7 +134,7 @@ def main():
     for _ in range(5):
         ev2 += d2.update(t2, feat(), hand_near=True, hand_available=True); t2 += 0.033
     assert not any(e["type"] == "drink_start" for e in ev2), ev2
-    for _ in range(40):
+    for _ in range(60):
         ev2 += d2.update(t2, feat(), hand_near=True, hand_available=True); t2 += 0.033
     assert any(e["type"] == "drink_start" for e in ev2), ev2
 
@@ -142,7 +142,7 @@ def main():
     mouth = [100, 100, 200, 130]
     hand_in = np.zeros((21, 2)); hand_in[:] = [150, 115]
     hand_far = np.zeros((21, 2)); hand_far[:] = [420, 320]
-    hand_tip = np.zeros((21, 2)); hand_tip[:] = [320, 260]; hand_tip[8] = [190, 140]
+    hand_tip = np.zeros((21, 2)); hand_tip[:] = [320, 260]; hand_tip[8] = [180, 135]
     assert hand_near_mouth([hand_in], mouth, 200)[0] is True
     assert hand_near_mouth([hand_far], mouth, 200)[0] is False
     assert hand_near_mouth([hand_tip], mouth, 200)[0] is True

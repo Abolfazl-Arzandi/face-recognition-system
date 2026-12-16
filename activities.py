@@ -104,17 +104,24 @@ def blendshape_emotion_scores(blend: dict) -> dict:
     }
 
 
+def gaze_scores(blend: dict) -> dict:
+    """امتیاز خام هر جهت نگاه (نسبت به صفحه) از eyeLook*."""
+    if not blend:
+        return {}
+    return {
+        "Looking up": _avg(blend, "eyeLookUpLeft", "eyeLookUpRight"),
+        "Looking down": _avg(blend, "eyeLookDownLeft", "eyeLookDownRight"),
+        # نگاه به چپِ صفحه = چشم راستِ سوژه به بیرون + چشم چپ به داخل (و برعکس)
+        "Looking left": _avg(blend, "eyeLookOutRight", "eyeLookInLeft"),
+        "Looking right": _avg(blend, "eyeLookOutLeft", "eyeLookInRight"),
+    }
+
+
 def gaze_from_blendshapes(blend: dict):
     """جهت نگاه (نسبت به صفحه) از eyeLook* — خروجی برچسب یا None."""
-    if not blend:
+    cand = gaze_scores(blend)
+    if not cand:
         return None
-    up = _avg(blend, "eyeLookUpLeft", "eyeLookUpRight")
-    down = _avg(blend, "eyeLookDownLeft", "eyeLookDownRight")
-    # نگاه به چپِ صفحه = چشم راستِ سوژه به بیرون + چشم چپ به داخل (و برعکس)
-    screen_left = _avg(blend, "eyeLookOutRight", "eyeLookInLeft")
-    screen_right = _avg(blend, "eyeLookOutLeft", "eyeLookInRight")
-    cand = {"Looking up": up, "Looking down": down,
-            "Looking left": screen_left, "Looking right": screen_right}
     label, val = max(cand.items(), key=lambda kv: kv[1])
     return label if val > 0.45 else None
 
@@ -227,6 +234,8 @@ class DrinkDetector:
         self.cond_since = None
         self.active_start = None
         self._off_since = None
+        self._tilt_since = None
+        self._hand_since = None
         self._pitch_hist = deque(maxlen=300)
         self.confidence = "low"
 
@@ -246,8 +255,16 @@ class DrinkDetector:
             self._pitch_hist.append((t, pitch))
         baseline = self._baseline_pitch()
         tilt_back = baseline is not None and pitch < baseline * 0.80
-        mouth_open = feat["outer_ratio"] >= 0.05
-        cond = (tilt_back and (hand_near or mouth_open)) or bool(hand_near and hand_available)
+        mouth_open = feat["outer_ratio"] >= 0.04
+        # پایداری جداگانه‌ی شیب سر و دست: تکیه‌دادن چانه روی دست (دست ثابت، سر صاف،
+        # دهان بسته) نباید آب‌خوردن شود؛ برای همین دستِ تنها حداقل ۱ ثانیه پایدار
+        # و دهان باز لازم دارد و شیب سر هم ۰٫۵ ثانیه پایدار.
+        self._tilt_since = t if (tilt_back and self._tilt_since is None) else (None if not tilt_back else self._tilt_since)
+        self._hand_since = t if (hand_near and self._hand_since is None) else (None if not hand_near else self._hand_since)
+        tilt_ok = self._tilt_since is not None and t - self._tilt_since >= 0.5
+        hand_ok = (self._hand_since is not None and t - self._hand_since >= 1.0
+                   and hand_available and mouth_open)
+        cond = (tilt_ok and (hand_near or mouth_open)) or hand_ok
 
         if self.state == "idle":
             if cond:
@@ -281,7 +298,9 @@ def hand_near_mouth(hands_px, mouth_box, face_w: float):
         return False, float("inf")
     x1, y1, x2, y2 = mouth_box
     mw, mh = max(4.0, x2 - x1), max(4.0, y2 - y1)
-    ex1, ey1, ex2, ey2 = x1 - 0.7 * mw, y1 - 1.2 * mh, x2 + 0.7 * mw, y2 + 1.2 * mh
+    # محدوده‌ی نسبتاً تنگ دور دهان: دستِ زیر چانه (تکیه‌گاه) بیرون می‌ماند،
+    # دستی که لیوان/غذا را جلوی دهان گرفته داخل می‌ماند.
+    ex1, ey1, ex2, ey2 = x1 - 0.35 * mw, y1 - 0.5 * mh, x2 + 0.35 * mw, y2 + 0.7 * mh
     cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
     best = float("inf")
     for hand in hands_px:
@@ -291,7 +310,7 @@ def hand_near_mouth(hands_px, mouth_box, face_w: float):
             return True, 0.0
         for p in np.vstack([palm, pts[[4, 8, 12, 16, 20]]]):
             best = min(best, float(np.linalg.norm(p - np.array([cx, cy]))))
-    return best < 0.30 * max(1.0, face_w), best
+    return best < 0.22 * max(1.0, face_w), best
 
 
 # ----------------------------------------------------------------------------
@@ -342,6 +361,7 @@ class FaceStateTracker:
         self.drink = DrinkDetector()
         self.hand_available = hand_available
         self.gaze = None
+        self._gaze_ema = {}
 
     def update(self, t: float, landmarks, kind, face_box, blend, hand_near: bool):
         events = []
@@ -351,7 +371,25 @@ class FaceStateTracker:
         if blend:
             scores = blendshape_emotion_scores(blend)
             blink = _avg(blend, "eyeBlinkLeft", "eyeBlinkRight")
-            self.gaze = gaze_from_blendshapes(blend)
+            # هموارسازی + هیسترزیس جهت نگاه تا برچسب بین فریم‌ها نپرد
+            for k, v in gaze_scores(blend).items():
+                self._gaze_ema[k] = 0.7 * self._gaze_ema.get(k, 0.0) + 0.3 * float(v)
+            if self._gaze_ema:
+                glabel, gval = max(self._gaze_ema.items(), key=lambda kv: kv[1])
+                if self.gaze is None:
+                    if gval > 0.55:
+                        self.gaze = glabel
+                elif glabel == self.gaze:
+                    if gval < 0.40:
+                        self.gaze = None
+                else:
+                    cur_val = self._gaze_ema.get(self.gaze, 0.0)
+                    if gval > 0.55 and gval > cur_val + 0.10:
+                        self.gaze = glabel
+                    elif cur_val < 0.40:
+                        self.gaze = None
+            else:
+                self.gaze = None
         elif kind == "dlib" and landmarks is not None:
             scores, blink, self.gaze = geometry_emotion_scores(landmarks, face_box)
         else:

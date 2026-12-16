@@ -16,6 +16,7 @@
   • مدیریت دیتابیس: مشاهده/حذف/ادغام/خروجی افراد — حتی حین اجرای دوربین
 """
 
+import gc
 import os
 import queue
 import threading
@@ -77,7 +78,7 @@ class Worker(threading.Thread):
         cap_thread = None
         try:
             self.engine = RecognitionEngine(self.db, **self.engine_kw)
-            self.out_q.put(("ready", self.engine.detector.name))
+            self._put(("ready", self.engine.detector.name))
 
             def capture_loop():
                 # مالکیت VideoCapture فقط این نخ است (باز کردن، خواندن و آزاد کردن) —
@@ -95,7 +96,7 @@ class Worker(threading.Thread):
                         cap.set(cv2.CAP_PROP_FPS, 30)
                     except Exception:
                         pass
-                    self.out_q.put(("started", None))
+                    self._put(("started", None))
                     while not self.stop_event.is_set():
                         ok, frame = cap.read()
                         if not ok:
@@ -124,7 +125,7 @@ class Worker(threading.Thread):
                         break
                     if state["done"]:
                         if state["error"]:
-                            self.out_q.put(("error", state["error"]))
+                            self._put(("error", state["error"]))
                         break
                     if state["seq"] <= processed_seq:
                         continue
@@ -142,7 +143,7 @@ class Worker(threading.Thread):
                 result.annotated = frame
                 self._put(("frame", result))
         except Exception as e:  # noqa: BLE001
-            self.out_q.put(("error", f"{type(e).__name__}: {e}"))
+            self._put(("error", f"{type(e).__name__}: {e}"))
         finally:
             self.stop_event.set()
             with cond:
@@ -154,7 +155,7 @@ class Worker(threading.Thread):
                     self.engine.close()
             except Exception:
                 pass
-            self.out_q.put(("ended", None))
+            self._put(("ended", None))
 
 
 # ----------------------------------------------------------------------------
@@ -261,6 +262,11 @@ class FaceUI(ctk.CTk):
     def __init__(self, db, tolerance=0.55, proc_width=640, process_every=2,
                  min_face_w=55, detector_name="mediapipe", camera=0, confirm_hits=5):
         super().__init__()
+        # GC چرخه‌ای خاموش: وگرنه ممکن است در نخ ورکر فونت Tk آزاد شود و
+        # Font.__del__ از نخ اشتباه وارد Tcl شده و قفل کند (هنگ تصادفی هنگام توقف).
+        # به‌جایش در _poll هر چند ثانیه یک‌بار روی نخ اصلی collect می‌کنیم.
+        gc.disable()
+        self._poll_count = 0
         self.db = db
         self.params = dict(tolerance=tolerance, proc_width=proc_width,
                            process_every=process_every, min_face_w=min_face_w,
@@ -711,6 +717,9 @@ class FaceUI(ctk.CTk):
 
     def _poll(self):
         try:
+            self._poll_count += 1
+            if self._poll_count % 150 == 0:
+                gc.collect()   # فقط روی نخ اصلی — برای اشیای Tk امن است
             latest = None
             end = time.time() + 0.05
             while time.time() < end:

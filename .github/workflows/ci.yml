@@ -1,0 +1,29 @@
+name: CI
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Only the lightweight dependencies needed by the headless tests.
+      # The full stack (dlib, MediaPipe models, camera/display) is not
+      # installed here; test_tracker.py / test_ui_smoke.py need a camera,
+      # a display and a personal fixture photo, so they stay local-only.
+      - name: Install lightweight test dependencies
+        run: pip install numpy scipy pillow opencv-python-headless
+
+      - name: Byte-compile all sources
+        run: python -m compileall -q face_system.py ui_app.py activities.py tests
+
+      - name: Database tests
+        run: python tests/test_db.py
+
+      - name: Activity-detection tests
+        run: python tests/test_activities.py
